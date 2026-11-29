@@ -7,7 +7,8 @@ chunking). The central experiment compares policies learned from a scripted expe
 human teleoperating with gestures, with the same number of demonstrations and the same test scenes.
 
 Status: the scripted expert, the MLP pipeline (99-100% success on 100 unseen scenes, see
-`results/feasibility/`) and live hand teleoperation work; recording human demonstrations is next.
+`results/feasibility/`), live hand teleoperation and the Transformer work, and 100 human
+demonstrations are recorded; the main comparison (`scripts/run_comparison.py`) is next.
 
 | Folder | Contents |
 |---|---|
@@ -56,6 +57,18 @@ python scripts/inspect_dataset.py data/expert_100_noise0.3.hdf5 --replay 10
 python scripts/run_feasibility.py
 python scripts/plot_feasibility.py
 python scripts/make_comparison_videos.py
+
+# Train one policy and evaluate it on 100 unseen scenes: the reactive MLP, or the Transformer
+# with observation history and action chunking (same trainer, same evaluation). Without
+# --num-updates: early stopping, best.pt; with it: fixed training length, last.pt.
+python scripts/train.py --config configs/train/mlp.yaml --run-dir runs/mlp
+python scripts/train.py --config configs/train/transformer.yaml --dataset data/human_demos.hdf5 --num-updates 20000 --run-dir runs/transformer
+python scripts/evaluate.py --checkpoint runs/transformer/last.pt --episodes 100
+
+# Main experiment: expert vs human demos x MLP vs Transformer x 10/25/50/100 demos x 3 seeds
+# (48 networks, several hours). Ctrl+C stops it, the same command resumes it.
+python scripts/run_comparison.py --quick
+python scripts/run_comparison.py
 
 # Live demo: the trained network solves new random scenes
 python scripts/demo.py
