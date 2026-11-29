@@ -3,7 +3,7 @@ import numpy as np
 import pytest
 
 from gesture_bc.data.episode import Episode
-from gesture_bc.data.hdf5_io import DemoWriter, read_demos, read_metadata
+from gesture_bc.data.hdf5_io import DemoWriter, read_demo_attributes, read_demos, read_metadata
 
 
 def make_episode(seed: int, steps: int, success: bool) -> Episode:
@@ -74,3 +74,42 @@ def test_reading_a_foreign_file_fails_clearly(tmp_path):
         file.create_group("data")
     with pytest.raises(ValueError, match="not a"):
         read_demos(path)
+
+
+def test_append_continues_an_existing_file(tmp_path):
+    path = tmp_path / "demos.hdf5"
+    with DemoWriter(path, {"source": "first session"}) as writer:
+        writer.add(make_episode(0, steps=3, success=False))
+        writer.add(make_episode(0, steps=5, success=True))
+    with DemoWriter(path, {"source": "second session"}, append=True) as writer:
+        writer.add(make_episode(1, steps=4, success=True))
+
+    assert [episode.seed for episode in read_demos(path)] == [0, 0, 1]
+    metadata = read_metadata(path)
+    assert metadata["source"] == "first session"  # the file keeps its original metadata
+    assert (metadata["num_demos"], metadata["num_success"]) == (3, 2)
+
+
+def test_append_creates_a_missing_file(tmp_path):
+    path = tmp_path / "new.hdf5"
+    with DemoWriter(path, {"source": "test"}, append=True) as writer:
+        writer.add(make_episode(0, steps=3, success=True))
+    assert read_metadata(path)["source"] == "test"
+
+
+def test_extra_episode_attributes_are_stored(tmp_path):
+    path = tmp_path / "demos.hdf5"
+    with DemoWriter(path, {"source": "test"}) as writer:
+        writer.add(make_episode(5, steps=3, success=False), {"attempt": 1, "end_reason": "aborted"})
+        writer.add(make_episode(5, steps=4, success=True), {"attempt": 2, "config": {"gain": 1.5}})
+
+    first, second = read_demo_attributes(path)
+    assert first == {
+        "seed": 5,
+        "success": False,
+        "num_steps": 3,
+        "attempt": 1,
+        "end_reason": "aborted",
+    }
+    assert second["attempt"] == 2 and second["config"] == {"gain": 1.5}
+    assert len(read_demos(path)) == 2  # extra attributes do not disturb reading the episodes

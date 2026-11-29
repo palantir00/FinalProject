@@ -2,7 +2,8 @@
 
     file attributes            format, format_version, created, git_commit, source, ...
     /data                      attributes: obs_keys, num_demos, num_success
-    /data/demo_00000/          attributes: seed, success, num_steps
+    /data/demo_00000/          attributes: seed, success, num_steps (+ optional extras, e.g.
+                               attempt and end_reason for human demonstrations)
         obs/<key>              (T, size) float32, one dataset per observation entry
         actions                (T, 4) float32, what the demonstrator chose
         executed_actions       (T, 4) float32, what was sent to the environment
@@ -49,11 +50,23 @@ class DemoWriter:
     Usage:
         with DemoWriter("data/expert.hdf5", {"source": "scripted_expert", ...}) as writer:
             writer.add(episode)
+
+    append=True continues an existing file (recording in several sessions); its metadata is
+    kept and the new metadata is ignored. Otherwise an existing file is overwritten.
     """
 
-    def __init__(self, path: str | Path, metadata: dict[str, Any]):
+    def __init__(self, path: str | Path, metadata: dict[str, Any], append: bool = False):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        if append and self.path.is_file():
+            self._file = h5py.File(self.path, "a")
+            if self._file.attrs.get("format") != FORMAT:
+                self._file.close()
+                raise ValueError(f"{self.path} is not a {FORMAT} file")
+            self._data = self._file["data"]
+            self.num_demos = int(self._data.attrs.get("num_demos", 0))
+            self.num_success = int(self._data.attrs.get("num_success", 0))
+            return
         self._file = h5py.File(self.path, "w")
         self._file.attrs["format"] = FORMAT
         self._file.attrs["format_version"] = FORMAT_VERSION
@@ -64,11 +77,14 @@ class DemoWriter:
         self.num_demos = 0
         self.num_success = 0
 
-    def add(self, episode: Episode) -> None:
+    def add(self, episode: Episode, attributes: dict[str, Any] | None = None) -> None:
+        """Append one episode; ``attributes`` are extra facts about it (e.g. attempt number)."""
         demo = self._data.create_group(f"demo_{self.num_demos:05d}")
         demo.attrs["seed"] = episode.seed
         demo.attrs["success"] = episode.success
         demo.attrs["num_steps"] = episode.num_steps
+        for key, value in (attributes or {}).items():
+            demo.attrs[key] = _encode(value)
         obs_group = demo.create_group("obs")
         for key, values in episode.obs.items():
             obs_group.create_dataset(key, data=values)
@@ -101,6 +117,19 @@ def read_metadata(path: str | Path) -> dict[str, Any]:
         metadata = {key: _decode(value) for key, value in file.attrs.items()}
         metadata.update({key: _decode(value) for key, value in file["data"].attrs.items()})
     return metadata
+
+
+def read_demo_attributes(path: str | Path) -> list[dict[str, Any]]:
+    """Attributes of every episode (seed, success, num_steps and any extras), in file order.
+
+    Reads no arrays, so it is fast even for large files.
+    """
+    with h5py.File(path, "r") as file:
+        data = file["data"]
+        return [
+            {key: _decode(value) for key, value in data[name].attrs.items()}
+            for name in sorted(data)
+        ]
 
 
 def read_demos(path: str | Path) -> list[Episode]:
