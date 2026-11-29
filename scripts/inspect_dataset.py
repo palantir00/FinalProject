@@ -6,12 +6,13 @@ Usage (repository root, .venv activated):
 """
 
 import argparse
+from collections import Counter
 from pathlib import Path
 
 import mujoco
 import numpy as np
 
-from gesture_bc.data.hdf5_io import read_demos, read_metadata
+from gesture_bc.data.hdf5_io import read_demo_attributes, read_demos, read_metadata
 from gesture_bc.rollout import replay_episode
 from gesture_bc.sim.pick_place_env import PickPlaceConfig, PickPlaceEnv
 from gesture_bc.sim.rendering import VideoWriter, draw_text_lines
@@ -50,6 +51,23 @@ def print_summary(path: Path, metadata: dict, episodes: list) -> None:
     print(f"    gripper closed in {np.mean(actions[:, 3] > 0):.0%} of steps")
 
 
+def print_attempts(demo_attributes: list[dict], hz: int) -> None:
+    """Human recordings: every attempt is saved, so the file also shows how hard the task was."""
+    reasons = Counter(attributes["end_reason"] for attributes in demo_attributes)
+    successful = [a for a in demo_attributes if a["success"]]
+    lengths = np.array([a["num_steps"] for a in successful]) / hz
+    print(
+        f"  attempts: {len(demo_attributes)}  ({', '.join(f'{k} {v}' for k, v in reasons.items())})"
+    )
+    if successful:
+        print(
+            f"  successful demos: {len(successful)}, "
+            f"{len(demo_attributes) / len(successful):.2f} attempts per demo, "
+            f"length {lengths.mean():.1f} +- {lengths.std():.1f} s (min {lengths.min():.1f}, "
+            f"max {lengths.max():.1f})"
+        )
+
+
 def render_from_states(env: PickPlaceEnv, episode, path: Path, label: str) -> None:
     """Re-render an episode from its stored simulation states, without simulating it."""
     with VideoWriter(path, fps=env.config.control_hz) as video:
@@ -70,6 +88,9 @@ def main() -> None:
     metadata = read_metadata(args.path)
     episodes = read_demos(args.path)
     print_summary(args.path, metadata, episodes)
+    demo_attributes = read_demo_attributes(args.path)
+    if all("end_reason" in attributes for attributes in demo_attributes):
+        print_attempts(demo_attributes, metadata["env_config"]["control_hz"])
 
     env = PickPlaceEnv(config_from_dict(PickPlaceConfig, metadata["env_config"]))
     if args.replay:
