@@ -63,6 +63,11 @@ python scripts/demo.py
 # Hand teleoperation preview (webcam; nothing is recorded): C calibrates, pinch closes the gripper
 python scripts/teleop_hand.py --max-steps 0
 
+# Record human demonstrations on the expert's scenes (seeds 0, 1, ...); resumable, every
+# attempt is saved. SPACE starts an attempt, R aborts it, ESC quits.
+python scripts/record_demos.py --demos 10
+python scripts/inspect_dataset.py data/human_demos.hdf5 --replay 10
+
 # Lint, formatting and tests
 ruff check .
 ruff format --check .
