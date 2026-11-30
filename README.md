@@ -1,14 +1,100 @@
 # Robot learning from hand-gesture demonstrations
 
 Engineering thesis (work in progress): a simulated Franka Panda arm (MuJoCo) is teleoperated
-with the hand, tracked by an ordinary RGB camera (MediaPipe), the demonstrations are recorded,
-and a policy is trained with behavior cloning (an MLP and a small Transformer with action
-chunking). The central experiment compares policies learned from a scripted expert and from a
-human teleoperating with gestures, with the same number of demonstrations and the same test scenes.
+with the hand, tracked by an ordinary RGB camera (MediaPipe). The demonstrations are recorded,
+and a policy is trained on them with behavior cloning. **The main experiment compares the same
+MLP policy learned from a scripted expert and from a human teleoperating with gestures**, with
+the same number of demonstrations, on the same scenes, tested on the same 100 unseen scenes.
+A Transformer with action chunking is an **extension**, added after the MLP comparison was
+complete.
 
-Status: the scripted expert, the MLP pipeline (99-100% success on 100 unseen scenes, see
-`results/feasibility/`), live hand teleoperation and the Transformer work, and 100 human
-demonstrations are recorded; the main comparison (`scripts/run_comparison.py`) is next.
+Status: the pipeline and the main experiment are complete (results below and in
+`results/expert_vs_human/`); the written part of the thesis is in progress.
+
+## Main result: expert vs human demonstrations (MLP)
+
+Success rate on 100 unseen test scenes (seeds 100000-100099), mean ± std over 3 training seeds;
+the scripted expert itself succeeds in 100%.
+
+| MLP trained on | 10 demos | 25 demos | 50 demos | 100 demos |
+|---|---|---|---|---|
+| scripted expert | 29 ± 6% | 80 ± 2% | 100 ± 0% | 100 ± 0% |
+| human (hand gestures) | 12 ± 0% | 22 ± 6% | 46 ± 8% | 46 ± 2% |
+
+![Success rate vs number of demonstrations](results/expert_vs_human/success_vs_demos_en.png)
+
+- With the same number of demonstrations, the human demos give a much weaker policy: at 100
+  demos 46% vs 100%, a difference of 54 percentage points (95% confidence interval 48-61,
+  paired bootstrap over the test scenes). The gap is significant for every number of demos
+  (`results/expert_vs_human/stats.md`).
+- The learned policy copies the demonstrator's tempo: successful test episodes take a median
+  16.4 s after human demos vs 3.2 s after expert demos (the demos themselves: median 12.1 s vs
+  3.3 s).
+- Every failure is an episode that ran out of the 30 s limit. After 100 human demos, the most
+  common failure is "still holding the cube" (30% of the episodes), then "placed off target"
+  (15%) and "missed the grasp" (10%) (`results/expert_vs_human/outcomes_en.png`).
+
+### How the human demonstrations differ (100 successful demos of each source)
+
+| | expert | human |
+|---|---|---|
+| duration [s] | 3.3 ± 0.3 | 13.3 ± 5.2 |
+| samples (control steps at 20 Hz), in total | 6,680 | 26,618 |
+| gripper path length [m] | 0.78 ± 0.08 | 1.38 ± 0.69 |
+| mean gripper speed [m/s] | 0.23 ± 0.01 | 0.10 ± 0.02 |
+| share of steps without movement | 0.14 | 0.13 |
+| gripper command changes (2 = one grasp, one release) | 2.0 ± 0.0 | 4.8 ± 4.1 |
+| demos with exactly 2 gripper command changes | 100 of 100 | 45 of 100 |
+
+The human does not pause more than the expert; the movements are slower, take a longer path and
+are much more variable from one demonstration to the next. In 55 of the 100 human demos the
+gripper command changes more than twice: a re-grasp, or a short flicker of the pinch gesture
+(`results/expert_vs_human/demos.md`, `durations_en.png`).
+
+### Recording the human demonstrations
+
+`scripts/record_demos.py` connects hand teleoperation with recording: every control step stores
+the observation and the action derived from the hand in an HDF5 file (`data/human_demos.hdf5`,
+format in `src/gesture_bc/data/hdf5_io.py`), together with the scene seed, the result of the
+attempt (`success`, `end_reason`), the attempt number and the time of recording. Scenes are
+recorded in order (seed 0, 1, ...); a failed attempt is saved as well and the same scene is
+repeated, so the first N successful human demos are on exactly the scenes of the expert's first N.
+
+- 110 attempts: 100 successful (scenes 0-99), 10 failed (all reached the 30 s limit), i.e. 91%
+  of the attempts succeeded; 9 scenes needed a second attempt, one a third.
+- Recording time: 42 min in 2 sessions (5 + 37 min) for 100 successful demos, about 25 s per
+  successful demo including failed attempts and preparing each scene; 27 min of that is the
+  teleoperation itself.
+
+### Training protocol
+
+Every network is trained for a fixed number of gradient updates (MLP 40,000, Transformer 20,000;
+the same for both data sources and every number of demos) and the network from the end of
+training is tested. The budgets were chosen beforehand on 100 separate validation scenes (seeds
+300000+, `budget_en.png`); early stopping on the validation loss was not used, because on human
+demonstrations the validation loss rises while the success rate is still improving.
+
+Side-by-side videos (MLP after 100 expert demos vs after 100 human demos, the first test scenes)
+are made with `scripts/make_comparison_videos.py` (command below; videos are not committed).
+
+![MLP after 100 expert demos (left) vs 100 human demos (right), test scene 100000](results/expert_vs_human/expert_vs_human_seed100000.png)
+
+## Extension: Transformer with action chunking
+
+A Transformer (142k parameters, about as many as the MLP's 138k) sees the last 0.5 s of
+observations and predicts the next 1 s of actions; overlapping predictions are averaged (temporal
+ensembling, as in ACT). Same data, same trainer, same evaluation:
+
+| Transformer trained on | 10 demos | 25 demos | 50 demos | 100 demos |
+|---|---|---|---|---|
+| scripted expert | 14 ± 0% | 53 ± 7% | 86 ± 5% | 100 ± 0% |
+| human (hand gestures) | 25 ± 7% | 38 ± 2% | 54 ± 3% | 60 ± 4% |
+
+On human demos the Transformer is better than the MLP (+14 percentage points at 100 demos, 95%
+interval 6-22); on the expert's demos it needs more of them to catch up (worse than the MLP at
+10-50 demos). It narrows the gap to the expert but does not close it.
+
+## Repository layout
 
 | Folder | Contents |
 |---|---|
@@ -65,10 +151,16 @@ python scripts/train.py --config configs/train/mlp.yaml --run-dir runs/mlp
 python scripts/train.py --config configs/train/transformer.yaml --dataset data/human_demos.hdf5 --num-updates 20000 --run-dir runs/transformer
 python scripts/evaluate.py --checkpoint runs/transformer/last.pt --episodes 100
 
-# Main experiment: expert vs human demos x MLP vs Transformer x 10/25/50/100 demos x 3 seeds
-# (48 networks, several hours). Ctrl+C stops it, the same command resumes it.
+# Main experiment: expert vs human demos x MLP (and the Transformer extension) x 10/25/50/100
+# demos x 3 seeds (48 networks, about 3 hours on an RTX 3050). Ctrl+C stops it, the same
+# command resumes it.
 python scripts/run_comparison.py --quick
 python scripts/run_comparison.py
+
+# Analysis of the main experiment (seconds): confidence intervals, demonstration statistics,
+# charts in results/expert_vs_human/; side-by-side videos of the two MLPs in results/videos/
+python scripts/analyze_comparison.py --lang en
+python scripts/make_comparison_videos.py --name expert_vs_human --left-checkpoint runs/expert_vs_human/mlp_expert_n100_seed0/last.pt --left-label "MLP, 100 expert demos" --checkpoint runs/expert_vs_human/mlp_human_n100_seed0/last.pt --label "MLP, 100 human demos" --still-dir results/expert_vs_human --seeds 100000 100001 100002 100003 100004
 
 # Live demo: the trained network solves new random scenes
 python scripts/demo.py
