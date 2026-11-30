@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from gesture_bc.expert.scripted_expert import ExpertConfig, ScriptedExpert
-from gesture_bc.rollout import NOISE_STREAM, replay_episode, run_episode
+from gesture_bc.rollout import NOISE_STREAM, EpisodeRecorder, replay_episode, run_episode
 from gesture_bc.sim.pick_place_env import PickPlaceEnv
 
 
@@ -55,4 +55,25 @@ def test_noise_stream_is_independent_of_the_environment_stream(env):
 @pytest.mark.parametrize("noise_std", [0.0, 0.3])
 def test_replay_reproduces_the_episode_exactly(env, expert, noise_std):
     episode = run_episode(env, expert, seed=6, noise_std=noise_std)
+    assert replay_episode(env, episode) == 0.0
+
+
+def test_recorder_stepped_by_hand_records_like_run_episode(env, expert):
+    """Live teleoperation drives EpisodeRecorder itself; the file must look the same."""
+    reference = run_episode(env, expert, seed=2)
+    obs, _ = env.reset(seed=2)
+    expert.reset()
+    recorder = EpisodeRecorder(env, seed=2)
+    done = False
+    while not done:
+        obs, terminated, truncated, _ = recorder.step(obs, expert.act(obs))
+        done = terminated or truncated
+    episode = recorder.episode()
+
+    assert episode.success == reference.success and episode.seed == reference.seed
+    np.testing.assert_array_equal(episode.actions, reference.actions)
+    np.testing.assert_array_equal(episode.executed_actions, reference.executed_actions)
+    np.testing.assert_array_equal(episode.qpos, reference.qpos)
+    for key in reference.obs:
+        np.testing.assert_array_equal(episode.obs[key], reference.obs[key])
     assert replay_episode(env, episode) == 0.0

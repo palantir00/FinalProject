@@ -16,6 +16,7 @@ import cv2
 import numpy as np
 
 from gesture_bc.teleop.hand_features import HandFeatures, extract_features
+from gesture_bc.teleop.hand_teleop import HandTeleopConfig
 from gesture_bc.teleop.hand_tracker import HandTracker
 from gesture_bc.teleop.one_euro import OneEuroFilter
 
@@ -57,6 +58,24 @@ class LiveHandTracking:
         self._lock = threading.Lock()  # guards _latest: written by the thread, read by main
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, daemon=True)
+
+    @classmethod
+    def from_config(cls, config: HandTeleopConfig, camera_index: int | None = None):
+        """Camera, MediaPipe and One-Euro filter as set in configs/teleop/hand.yaml."""
+        return cls(
+            config.camera_index if camera_index is None else camera_index,
+            HandTracker(),
+            OneEuroFilter(
+                config.filter_min_cutoff_hz, config.filter_beta, config.filter_d_cutoff_hz
+            ),
+            config.lost_timeout_s,
+        )
+
+    def visible_hand(self, sample: HandSample | None, now: float) -> HandFeatures | None:
+        """Features of the hand in the sample, or None if there is none or it is too old."""
+        if sample is None or now - sample.time_s >= self._lost_timeout_s:
+            return None
+        return sample.features
 
     def start(self) -> None:
         self._thread.start()

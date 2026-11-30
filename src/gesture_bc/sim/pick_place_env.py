@@ -139,7 +139,8 @@ class PickPlaceEnv(gym.Env):
                 for key in self.obs_keys
             }
         )
-        self._renderer: mujoco.Renderer | None = None
+        # One offscreen renderer per image size (a renderer has a fixed size), created on demand.
+        self._renderers: dict[tuple[int, int], mujoco.Renderer] = {}
 
     # --- Gymnasium API ------------------------------------------------------------------------
 
@@ -231,19 +232,25 @@ class PickPlaceEnv(gym.Env):
     def render(self) -> np.ndarray:
         return self.render_camera(self.config.render_camera)
 
-    def render_camera(self, camera: str) -> np.ndarray:
-        """RGB image (H, W, 3, uint8) from one of the scene cameras."""
-        if self._renderer is None:
-            self._renderer = mujoco.Renderer(
-                self.model, height=self.config.render_height, width=self.config.render_width
-            )
-        self._renderer.update_scene(self.data, camera=camera)
-        return self._renderer.render()
+    def render_camera(
+        self, camera: str, width: int | None = None, height: int | None = None
+    ) -> np.ndarray:
+        """RGB image (H, W, 3, uint8) from one of the scene cameras.
+
+        The size defaults to render_width x render_height; at most 1280 x 720 (the offscreen
+        buffer set in pick_place.xml).
+        """
+        size = (width or self.config.render_width, height or self.config.render_height)
+        if size not in self._renderers:
+            self._renderers[size] = mujoco.Renderer(self.model, height=size[1], width=size[0])
+        renderer = self._renderers[size]
+        renderer.update_scene(self.data, camera=camera)
+        return renderer.render()
 
     def close(self) -> None:
-        if self._renderer is not None:
-            self._renderer.close()
-            self._renderer = None
+        for renderer in self._renderers.values():
+            renderer.close()
+        self._renderers.clear()
 
     # --- State queries ------------------------------------------------------------------------
 

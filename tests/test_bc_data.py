@@ -1,6 +1,6 @@
 import numpy as np
 
-from gesture_bc.data.dataset import episodes_to_arrays, split_episodes
+from gesture_bc.data.dataset import episodes_to_arrays, episodes_to_windows, split_episodes
 from gesture_bc.data.episode import Episode
 from gesture_bc.data.normalization import Normalizer
 
@@ -64,3 +64,31 @@ def test_normalizer_survives_saving():
     restored = Normalizer.from_dict(normalizer.to_dict())
     np.testing.assert_array_equal(restored.mean, normalizer.mean)
     np.testing.assert_array_equal(restored.std, normalizer.std)
+
+
+def test_windows_pair_the_history_with_the_coming_actions():
+    episode = make_episode(1, 6)
+    episode.obs["a"][:, 0] = np.arange(6)  # observation t carries the number t
+    windows = episodes_to_windows([episode], ["a", "b"], history=3, chunk=4)
+    assert windows.obs.shape == (6, 3, 3) and windows.actions.shape == (6, 4, 4)
+    # Step 4: observations 2, 3, 4 and actions 4, 5 (+ 2 padded steps after the end).
+    np.testing.assert_array_equal(windows.obs[4][:, 0], [2, 3, 4])
+    np.testing.assert_array_equal(windows.actions[4][:2], episode.actions[4:6])
+    np.testing.assert_array_equal(windows.valid[4], [True, True, False, False])
+
+
+def test_windows_pad_the_history_at_the_start_with_the_first_observation():
+    episode = make_episode(2, 5)
+    episode.obs["a"][:, 0] = np.arange(5)
+    windows = episodes_to_windows([episode], ["a", "b"], history=3, chunk=2)
+    np.testing.assert_array_equal(windows.obs[0][:, 0], [0, 0, 0])
+    np.testing.assert_array_equal(windows.obs[1][:, 0], [0, 0, 1])
+    assert windows.valid[:4].all()  # far from the end every chunk step is real
+
+
+def test_windows_never_mix_two_episodes():
+    first, second = make_episode(1, 3), make_episode(2, 3)
+    windows = episodes_to_windows([first, second], ["a", "b"], history=4, chunk=4)
+    # The first window of the second episode only contains the second episode's data.
+    np.testing.assert_array_equal(windows.obs[3][:, 0], [2, 2, 2, 2])
+    np.testing.assert_array_equal(windows.episode_index, [0, 0, 0, 1, 1, 1])

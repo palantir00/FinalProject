@@ -30,6 +30,52 @@ def episodes_to_arrays(episodes: list[Episode], obs_keys: list[str]) -> BCArrays
     )
 
 
+@dataclass
+class WindowArrays:
+    """Samples for a policy with memory and action chunks: one row = one control step t.
+
+    obs[i]      the last `history` observations, ending with the one at step t
+    actions[i]  the next `chunk` actions, starting with the one at step t
+    valid[i]    False for chunk steps after the end of the episode (padding, not learned)
+    """
+
+    obs: np.ndarray  # (N, history, obs_dim) float32
+    actions: np.ndarray  # (N, chunk, 4) float32
+    valid: np.ndarray  # (N, chunk) bool
+    episode_index: np.ndarray  # (N,)
+
+    def __len__(self) -> int:
+        return len(self.actions)
+
+
+def episodes_to_windows(
+    episodes: list[Episode], obs_keys: list[str], history: int, chunk: int
+) -> WindowArrays:
+    """Observation histories and action chunks of every step.
+
+    At the start of an episode the history is padded with the first observation (the policy
+    does the same when it runs); at the end, missing actions are padded with the last one and
+    marked invalid, so they do not enter the loss.
+    """
+    obs_windows, action_chunks, valids, indices = [], [], [], []
+    for i, episode in enumerate(episodes):
+        obs = np.concatenate([episode.obs[key] for key in obs_keys], axis=1)
+        steps = np.arange(episode.num_steps)
+        # Row t: steps t-history+1 .. t (clipped at 0) and t .. t+chunk-1 (clipped at the end).
+        history_steps = np.clip(steps[:, None] + np.arange(1 - history, 1), 0, None)
+        chunk_steps = steps[:, None] + np.arange(chunk)
+        valids.append(chunk_steps < episode.num_steps)
+        obs_windows.append(obs[history_steps])
+        action_chunks.append(episode.actions[np.minimum(chunk_steps, episode.num_steps - 1)])
+        indices.append(np.full(episode.num_steps, i))
+    return WindowArrays(
+        obs=np.concatenate(obs_windows).astype(np.float32),
+        actions=np.concatenate(action_chunks).astype(np.float32),
+        valid=np.concatenate(valids),
+        episode_index=np.concatenate(indices),
+    )
+
+
 def split_episodes(
     episodes: list[Episode], val_fraction: float, seed: int
 ) -> tuple[list[Episode], list[Episode]]:

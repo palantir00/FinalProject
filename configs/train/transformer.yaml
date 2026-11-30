@@ -1,0 +1,31 @@
+# Transformer with observation history and action chunking (gesture_bc.train.trainer.TrainConfig).
+# Every key is optional: a missing key keeps the default from TrainConfig.
+# Everything not listed under "Network" is the same as in mlp.yaml, so the two models are
+# trained and evaluated in the same way.
+
+# Data
+dataset: data/expert_100_noise0.3.hdf5
+max_demos: 0               # 0 = all successful demos
+val_fraction: 0.1          # share of episodes (not steps) used for validation
+split_seed: 0              # the same split for every training seed
+
+# Network: about 142k parameters, comparable to the MLP's 138k
+model: transformer
+history: 10                # observations seen: the last 0.5 s
+chunk: 20                  # actions predicted: the next 1 s
+d_model: 64                # size of every token
+num_layers: 3
+num_heads: 4
+ff_dim: 224                # width of the feed-forward part of each layer
+dropout: 0.1
+
+# Optimization
+learning_rate: 0.001
+weight_decay: 0.0001
+batch_size: 256
+max_epochs: 400
+patience: 40               # early stopping
+gripper_loss_weight: 1.0
+
+device: auto               # GPU if available, else CPU
+seed: 0                    # training seed

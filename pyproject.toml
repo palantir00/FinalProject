@@ -24,6 +24,8 @@ dependencies = [
     "h5py>=3.11",
     "pyyaml>=6.0",
     "matplotlib>=3.9",
+    # Text with real fonts in the teleoperation window (already a dependency of matplotlib).
+    "pillow>=10.0",
     "gymnasium>=1.3",
     "imageio[ffmpeg]>=2.38",
     "tqdm>=4.66",
