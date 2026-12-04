@@ -14,8 +14,10 @@ Reads:
         epochs (train.py snapshot_epochs) and evaluated on 100 validation scenes (seeds
         300000-300099), before the main experiment (notes, Phase 7)
     data/expert_100_noise0.0.hdf5, data/human_demos.hdf5
+    configs/env/pick_place.yaml                         the time limit of the test episodes
 Writes to results/expert_vs_human/:
-    stats.md   success rates with 95% confidence intervals, paired differences, outcomes
+    stats.md   success rates with 95% confidence intervals, paired differences, the result
+               for a shorter time limit, how the episodes end
     demos.md   how the human demonstrations were recorded; expert vs human demonstrations
     success_vs_demos, outcomes, durations, budget [_en].png
 """
@@ -37,6 +39,8 @@ from gesture_bc.data.demo_stats import (
 from gesture_bc.data.hdf5_io import read_demo_attributes, read_demos, read_metadata
 from gesture_bc.eval.evaluate import OUTCOMES
 from gesture_bc.eval.statistics import NUM_RESAMPLES, bootstrap_mean_ci, success_per_scene
+from gesture_bc.sim.pick_place_env import PickPlaceConfig
+from gesture_bc.utils.config import load_config
 from gesture_bc.utils.plot_style import (
     AQUA,
     BLUE,
@@ -58,6 +62,11 @@ DATASETS = {  # the same files as in run_comparison.py
 SOURCES = list(DATASETS)
 MODELS = ["mlp", "transformer"]
 EXPERT_NAME = "scripted_expert"
+ENV_CONFIG = Path("configs/env/pick_place.yaml")  # the environment of the test episodes
+# The main comparison keeps the 30 s limit of ENV_CONFIG. The networks trained on human demos
+# are slower, so a shorter limit could widen the gap; the result for this limit is computed
+# from the same episodes (success_per_scene, max_steps).
+SHORT_LIMIT_S = 25
 
 # Color = where the demonstrations come from, line style = model; the same in every chart.
 SOURCE_COLORS = {"expert": BLUE, "human": ORANGE}
@@ -154,18 +163,36 @@ def save(fig, name: str, suffix: str) -> Path:
 class Experiment:
     """The results of run_comparison.py, grouped by condition = (model, source, demos)."""
 
-    def __init__(self, models: list[dict], episodes: list[dict]):
+    def __init__(self, models: list[dict], episodes: list[dict], env: PickPlaceConfig):
         self.networks = [row for row in models if row["name"] != EXPERT_NAME]
         self.demos = sorted({int(row["demos"]) for row in self.networks})
         self.budgets = {row["model"]: int(row["num_updates"]) for row in self.networks}
+        self.hz = env.control_hz
+        self.limit_steps = env.max_episode_steps
+        self.limit_s = self.limit_steps / self.hz
+        self.short_steps = round(SHORT_LIMIT_S * self.hz)
         self.episodes: dict[tuple, list[dict]] = {}
         for row in episodes:
             if row["name"] != EXPERT_NAME:
                 key = (row["model"], row["source"], int(row["demos"]))
                 self.episodes.setdefault(key, []).append(row)
+        # The environment ends an episode only on success or at the time limit, so every
+        # failure should have lasted the full limit; the description of the failures relies on it.
+        early = [
+            row
+            for rows in self.episodes.values()
+            for row in rows
+            if row["outcome"] != "success" and int(row["steps"]) != self.limit_steps
+        ]
+        if early:
+            raise ValueError(f"{len(early)} failed episodes ended before the time limit")
         self.scenes = sorted({int(row["seed"]) for rows in self.episodes.values() for row in rows})
         self.per_scene = {
             key: success_per_scene(rows, self.scenes) for key, rows in self.episodes.items()
+        }
+        self.per_scene_short = {
+            key: success_per_scene(rows, self.scenes, self.short_steps)
+            for key, rows in self.episodes.items()
         }
 
     def seed_rates(self, model: str, source: str, demos: int) -> list[float]:
@@ -180,9 +207,22 @@ class Experiment:
         rows = self.episodes[(model, source, demos)]
         return Counter(row["outcome"] for row in rows)
 
-    def successful_seconds(self, model: str, source: str, demos: int, hz: float) -> np.ndarray:
+    def endings(self, model: str, source: str, demos: int) -> Counter:
+        """Like outcomes(), but a success is split: within the short limit or after it."""
+        counts = Counter()
+        for row in self.episodes[(model, source, demos)]:
+            if row["outcome"] != "success":
+                counts[row["outcome"]] += 1
+            elif int(row["steps"]) <= self.short_steps:
+                counts["success_short"] += 1
+            else:
+                counts["success_late"] += 1
+        return counts
+
+    def successful_seconds(self, model: str, source: str, demos: int) -> np.ndarray:
         rows = self.episodes[(model, source, demos)]
-        return np.array([int(row["steps"]) / hz for row in rows if row["outcome"] == "success"])
+        steps = [int(row["steps"]) for row in rows if row["outcome"] == "success"]
+        return np.array(steps) / self.hz
 
 
 def first_successful(path: Path, count: int):
@@ -205,38 +245,63 @@ def difference_ci(a: np.ndarray, b: np.ndarray) -> str:
     return f"{mean:+d} [{low:+d}, {high:+d}]{mark}"
 
 
-def stats_markdown(exp: Experiment, hz: float) -> str:
-    header = "| " + " | ".join(f"{n} demos" for n in exp.demos) + " |"
-    rule = "|---" * len(exp.demos) + "|"
+def share(count: int, total: int) -> str:
+    """count / total in whole percent; "<1%" rather than "0%" for a few episodes."""
+    percent = count / total * 100
+    return "<1%" if 0 < percent < 0.5 else f"{percent:.0f}%"
+
+
+def table_head(first_columns: list[str], exp: Experiment) -> list[str]:
+    """Header of a table with one column per number of demonstrations."""
+    columns = first_columns + [f"{n} demos" for n in exp.demos]
+    return ["| " + " | ".join(columns) + " |", "|---" * len(columns) + "|"]
+
+
+def success_table(exp: Experiment, per_scene: dict) -> list[str]:
+    lines = table_head(["Model", "Demos from"], exp)
+    for model in MODELS:
+        for source in SOURCES:
+            cells = [percent_ci(per_scene[(model, source, n)]) for n in exp.demos]
+            lines.append(f"| {model} | {source} | " + " | ".join(cells) + " |")
+    return lines
+
+
+def expert_minus_human_table(exp: Experiment, per_scene: dict) -> list[str]:
+    lines = table_head(["Model"], exp)
+    for model in MODELS:
+        cells = [
+            difference_ci(per_scene[(model, "expert", n)], per_scene[(model, "human", n)])
+            for n in exp.demos
+        ]
+        lines.append(f"| {model} | " + " | ".join(cells) + " |")
+    return lines
+
+
+def stats_markdown(exp: Experiment) -> str:
+    limit, short = f"{exp.limit_s:.0f} s", f"{SHORT_LIMIT_S} s"
     lines = [
         "# Expert vs human demonstrations: statistics",
         "",
         "Written by `scripts/analyze_comparison.py` from `models.csv` and `episodes.csv`.",
         f"Every condition: 3 networks (training seeds) x the same {len(exp.scenes)} test scenes "
-        f"(seeds {exp.scenes[0]}-{exp.scenes[-1]}) = {3 * len(exp.scenes)} episodes.",
+        f"(seeds {exp.scenes[0]}-{exp.scenes[-1]}) = {3 * len(exp.scenes)} episodes, "
+        f"time limit {limit}.",
         f"95% confidence intervals in brackets: bootstrap over the test scenes ({NUM_RESAMPLES:,} "
         "resamples; the 3 networks of a scene stay together). Differences are paired: both "
         "conditions on the same resampled scenes. `*` = the interval of the difference excludes 0.",
         "",
         "## Success rate",
         "",
-        "| Model | Demos from " + header,
-        "|---|---" + rule,
+        *success_table(exp, exp.per_scene),
+        "",
+        "## Expert minus human (percentage points)",
+        "",
+        *expert_minus_human_table(exp, exp.per_scene),
+        "",
+        "## Transformer minus MLP (percentage points)",
+        "",
+        *table_head(["Demos from"], exp),
     ]
-    for model in MODELS:
-        for source in SOURCES:
-            cells = [percent_ci(exp.per_scene[(model, source, n)]) for n in exp.demos]
-            lines.append(f"| {model} | {source} | " + " | ".join(cells) + " |")
-    lines += ["", "## Expert minus human (percentage points)", "", "| Model " + header]
-    lines.append("|---" + rule)
-    for model in MODELS:
-        cells = [
-            difference_ci(exp.per_scene[(model, "expert", n)], exp.per_scene[(model, "human", n)])
-            for n in exp.demos
-        ]
-        lines.append(f"| {model} | " + " | ".join(cells) + " |")
-    lines += ["", "## Transformer minus MLP (percentage points)", "", "| Demos from " + header]
-    lines.append("|---" + rule)
     for source in SOURCES:
         cells = [
             difference_ci(
@@ -247,34 +312,55 @@ def stats_markdown(exp: Experiment, hz: float) -> str:
         lines.append(f"| {source} | " + " | ".join(cells) + " |")
     lines += [
         "",
-        "## How the episodes end (% of the episodes of a condition)",
+        f"## A shorter time limit: {short} instead of {limit}",
         "",
-        "Every failure is an episode that reached the 30 s time limit: `missed_grasp` = never "
-        "held the cube, `still_holding` = still holding it at the end, `not_placed` = grasped "
-        "it, but the cube ended outside the target.",
+        f"The main comparison keeps {limit}. The result for {short} comes from the same "
+        f"episodes: a success counts if it came within {exp.short_steps} steps. This is exact: "
+        "the policy does not see the time limit (it is not part of the observation), so the "
+        "first steps of an episode are the same whatever the limit.",
         "",
-        "| Model | Demos from | Demos | " + " | ".join(OUTCOMES) + " |",
-        "|---|---|---" + "|---" * len(OUTCOMES) + "|",
+        f"### Success rate within {short}",
+        "",
+        *success_table(exp, exp.per_scene_short),
+        "",
+        f"### Expert minus human within {short} (percentage points)",
+        "",
+        *expert_minus_human_table(exp, exp.per_scene_short),
+    ]
+    endings = ["success_short", "success_late", *OUTCOMES[1:]]
+    names = [f"success within {short}", f"success after {short}", *OUTCOMES[1:]]
+    lines += [
+        "",
+        f"## How the episodes end (number of the {3 * len(exp.scenes)} episodes of a condition)",
+        "",
+        "The environment ends an episode only on success or at the time limit, and every failed "
+        f"test episode lasted the full {limit} ({exp.limit_steps} steps, checked when the "
+        "results are read). The failure columns say what had gone wrong by then: "
+        "`missed_grasp` = never held the cube, `still_holding` = still holding it at the end, "
+        "`not_placed` = grasped it, but the cube ended outside the target. The successes are "
+        f"split at {short}: a success after {short} is a failure with the shorter limit.",
+        "",
+        "| Model | Demos from | Demos | " + " | ".join(names) + " |",
+        "|---|---|---" + "|---" * len(names) + "|",
     ]
     for model in MODELS:
         for source in SOURCES:
             for n in exp.demos:
-                counts = exp.outcomes(model, source, n)
+                counts = exp.endings(model, source, n)
                 total = sum(counts.values())
-                cells = [f"{counts[o] / total * 100:.0f}" for o in OUTCOMES]
+                cells = [f"{counts[e]} ({share(counts[e], total)})" for e in endings]
                 lines.append(f"| {model} | {source} | {n} | " + " | ".join(cells) + " |")
     lines += [
         "",
         "## Duration of the successful test episodes (median, seconds)",
         "",
-        "| Model | Demos from " + header,
-        "|---|---" + rule,
+        *table_head(["Model", "Demos from"], exp),
     ]
     for model in MODELS:
         for source in SOURCES:
             cells = []
             for n in exp.demos:
-                seconds = exp.successful_seconds(model, source, n, hz)
+                seconds = exp.successful_seconds(model, source, n)
                 cells.append(f"{np.median(seconds):.1f}" if len(seconds) else "-")
             lines.append(f"| {model} | {source} | " + " | ".join(cells) + " |")
     return "\n".join(lines) + "\n"
@@ -470,14 +556,14 @@ def plot_outcomes(exp: Experiment, t: dict, suffix: str) -> Path:
 
 
 def plot_durations(
-    exp: Experiment, stats: dict[str, list[DemoStats]], hz: float, t: dict, suffix: str
+    exp: Experiment, stats: dict[str, list[DemoStats]], t: dict, suffix: str
 ) -> Path:
-    limit_s = 30
+    limit_s = exp.limit_s
     bins = np.arange(0, limit_s + 1, 1)
     demos = max(exp.demos)
     panels = [
         (t["durations_demos"], {s: [d.duration_s for d in stats[s]] for s in SOURCES}),
-        (t["durations_policy"], {s: exp.successful_seconds("mlp", s, demos, hz) for s in SOURCES}),
+        (t["durations_policy"], {s: exp.successful_seconds("mlp", s, demos) for s in SOURCES}),
     ]
     fig, axes = plt.subplots(1, 2, figsize=(8.8, 3.4), sharex=True)
     for ax, (title, seconds) in zip(axes, panels, strict=True):
@@ -547,15 +633,19 @@ def main() -> None:
     t = TEXT[args.lang]
     suffix = "" if args.lang == "pl" else "_en"
 
-    exp = Experiment(read_csv(RESULTS_DIR / "models.csv"), read_csv(RESULTS_DIR / "episodes.csv"))
-    hz = read_metadata(DATASETS["human"])["env_config"]["control_hz"]
+    exp = Experiment(
+        read_csv(RESULTS_DIR / "models.csv"),
+        read_csv(RESULTS_DIR / "episodes.csv"),
+        load_config(ENV_CONFIG, PickPlaceConfig),
+    )
+    hz = read_metadata(DATASETS["human"])["env_config"]["control_hz"]  # of the recordings
     count = max(exp.demos)
     stats = {
         source: [demo_stats(episode, hz) for episode in first_successful(path, count)]
         for source, path in DATASETS.items()
     }
 
-    (RESULTS_DIR / "stats.md").write_text(stats_markdown(exp, hz), encoding="utf-8")
+    (RESULTS_DIR / "stats.md").write_text(stats_markdown(exp), encoding="utf-8")
     (RESULTS_DIR / "demos.md").write_text(demos_markdown(stats, hz, count), encoding="utf-8")
     budget = read_csv(RESULTS_DIR / "budget_validation.csv")
     for path in [
@@ -563,7 +653,7 @@ def main() -> None:
         RESULTS_DIR / "demos.md",
         plot_success_vs_demos(exp, t, suffix),
         plot_outcomes(exp, t, suffix),
-        plot_durations(exp, stats, hz, t, suffix),
+        plot_durations(exp, stats, t, suffix),
         plot_budget(budget, exp, t, suffix),
     ]:
         print(path)

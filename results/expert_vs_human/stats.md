@@ -1,7 +1,7 @@
 # Expert vs human demonstrations: statistics
 
 Written by `scripts/analyze_comparison.py` from `models.csv` and `episodes.csv`.
-Every condition: 3 networks (training seeds) x the same 100 test scenes (seeds 100000-100099) = 300 episodes.
+Every condition: 3 networks (training seeds) x the same 100 test scenes (seeds 100000-100099) = 300 episodes, time limit 30 s.
 95% confidence intervals in brackets: bootstrap over the test scenes (10,000 resamples; the 3 networks of a scene stay together). Differences are paired: both conditions on the same resampled scenes. `*` = the interval of the difference excludes 0.
 
 ## Success rate
@@ -27,28 +27,48 @@ Every condition: 3 networks (training seeds) x the same 100 test scenes (seeds 1
 | expert | -15 [-21, -8] * | -27 [-34, -20] * | -13 [-19, -8] * | +0 [-1, +0] |
 | human | +12 [+6, +18] * | +16 [+8, +23] * | +7 [-1, +16] | +14 [+6, +22] * |
 
-## How the episodes end (% of the episodes of a condition)
+## A shorter time limit: 25 s instead of 30 s
 
-Every failure is an episode that reached the 30 s time limit: `missed_grasp` = never held the cube, `still_holding` = still holding it at the end, `not_placed` = grasped it, but the cube ended outside the target.
+The main comparison keeps 30 s. The result for 25 s comes from the same episodes: a success counts if it came within 500 steps. This is exact: the policy does not see the time limit (it is not part of the observation), so the first steps of an episode are the same whatever the limit.
 
-| Model | Demos from | Demos | success | missed_grasp | still_holding | not_placed |
-|---|---|---|---|---|---|---|
-| mlp | expert | 10 | 29 | 38 | 9 | 24 |
-| mlp | expert | 25 | 80 | 10 | 2 | 8 |
-| mlp | expert | 50 | 100 | 0 | 0 | 0 |
-| mlp | expert | 100 | 100 | 0 | 0 | 0 |
-| mlp | human | 10 | 12 | 53 | 13 | 21 |
-| mlp | human | 25 | 22 | 32 | 22 | 24 |
-| mlp | human | 50 | 46 | 15 | 20 | 18 |
-| mlp | human | 100 | 46 | 10 | 30 | 15 |
-| transformer | expert | 10 | 14 | 39 | 4 | 42 |
-| transformer | expert | 25 | 53 | 12 | 2 | 33 |
-| transformer | expert | 50 | 86 | 0 | 2 | 12 |
-| transformer | expert | 100 | 100 | 0 | 0 | 0 |
-| transformer | human | 10 | 25 | 44 | 10 | 21 |
-| transformer | human | 25 | 38 | 29 | 13 | 21 |
-| transformer | human | 50 | 54 | 9 | 21 | 16 |
-| transformer | human | 100 | 60 | 8 | 16 | 16 |
+### Success rate within 25 s
+
+| Model | Demos from | 10 demos | 25 demos | 50 demos | 100 demos |
+|---|---|---|---|---|---|
+| mlp | expert | 29% [22, 36] | 80% [74, 86] | 100% [99, 100] | 100% [100, 100] |
+| mlp | human | 10% [7, 14] | 19% [14, 24] | 41% [35, 47] | 40% [34, 46] |
+| transformer | expert | 14% [9, 20] | 53% [45, 61] | 86% [81, 91] | 100% [99, 100] |
+| transformer | human | 22% [16, 27] | 34% [28, 40] | 50% [44, 56] | 55% [49, 61] |
+
+### Expert minus human within 25 s (percentage points)
+
+| Model | 10 demos | 25 demos | 50 demos | 100 demos |
+|---|---|---|---|---|
+| mlp | +18 [+11, +26] * | +61 [+54, +69] * | +59 [+53, +64] * | +60 [+54, +66] * |
+| transformer | -8 [-14, -1] * | +19 [+10, +27] * | +36 [+29, +44] * | +44 [+38, +50] * |
+
+## How the episodes end (number of the 300 episodes of a condition)
+
+The environment ends an episode only on success or at the time limit, and every failed test episode lasted the full 30 s (600 steps, checked when the results are read). The failure columns say what had gone wrong by then: `missed_grasp` = never held the cube, `still_holding` = still holding it at the end, `not_placed` = grasped it, but the cube ended outside the target. The successes are split at 25 s: a success after 25 s is a failure with the shorter limit.
+
+| Model | Demos from | Demos | success within 25 s | success after 25 s | missed_grasp | still_holding | not_placed |
+|---|---|---|---|---|---|---|---|
+| mlp | expert | 10 | 86 (29%) | 1 (<1%) | 114 (38%) | 27 (9%) | 72 (24%) |
+| mlp | expert | 25 | 240 (80%) | 1 (<1%) | 30 (10%) | 6 (2%) | 23 (8%) |
+| mlp | expert | 50 | 299 (100%) | 0 (0%) | 0 (0%) | 0 (0%) | 1 (<1%) |
+| mlp | expert | 100 | 300 (100%) | 0 (0%) | 0 (0%) | 0 (0%) | 0 (0%) |
+| mlp | human | 10 | 31 (10%) | 6 (2%) | 159 (53%) | 40 (13%) | 64 (21%) |
+| mlp | human | 25 | 56 (19%) | 11 (4%) | 97 (32%) | 65 (22%) | 71 (24%) |
+| mlp | human | 50 | 123 (41%) | 16 (5%) | 46 (15%) | 60 (20%) | 55 (18%) |
+| mlp | human | 100 | 120 (40%) | 17 (6%) | 29 (10%) | 89 (30%) | 45 (15%) |
+| transformer | expert | 10 | 42 (14%) | 1 (<1%) | 118 (39%) | 12 (4%) | 127 (42%) |
+| transformer | expert | 25 | 159 (53%) | 1 (<1%) | 35 (12%) | 6 (2%) | 99 (33%) |
+| transformer | expert | 50 | 259 (86%) | 0 (0%) | 0 (0%) | 5 (2%) | 36 (12%) |
+| transformer | expert | 100 | 299 (100%) | 0 (0%) | 0 (0%) | 0 (0%) | 1 (<1%) |
+| transformer | human | 10 | 65 (22%) | 9 (3%) | 132 (44%) | 31 (10%) | 63 (21%) |
+| transformer | human | 25 | 103 (34%) | 11 (4%) | 86 (29%) | 38 (13%) | 62 (21%) |
+| transformer | human | 50 | 150 (50%) | 11 (4%) | 27 (9%) | 64 (21%) | 48 (16%) |
+| transformer | human | 100 | 166 (55%) | 14 (5%) | 24 (8%) | 47 (16%) | 49 (16%) |
 
 ## Duration of the successful test episodes (median, seconds)
 
