@@ -1,7 +1,12 @@
 import numpy as np
 import pytest
 
-from gesture_bc.data.demo_stats import demo_stats, recording_sessions
+from gesture_bc.data.demo_stats import (
+    demo_stats,
+    recording_sessions,
+    run_lengths,
+    standing_still,
+)
 from gesture_bc.data.episode import Episode
 
 
@@ -30,6 +35,19 @@ def test_demo_stats_of_a_hand_made_episode():
     assert stats.gripper_switches == 1
     # Movement changes between steps: 1, 0, 1 -> mean 2/3.
     assert stats.action_change == pytest.approx(2 / 3)
+
+
+def test_standing_still_uses_the_length_of_the_movement():
+    move = np.array([[0.0, 0, 0], [0.06, 0.06, 0], [0.08, 0.08, 0], [0, 0, -1.0]])
+    # Lengths 0, 0.085, 0.113, 1: only the first two are below the threshold 0.1.
+    assert standing_still(move).tolist() == [True, True, False, False]
+
+
+def test_run_lengths_of_true_values():
+    assert run_lengths(np.array([], dtype=bool)) == []
+    assert run_lengths(np.array([False, False])) == []
+    assert run_lengths(np.array([True, True, False, True, True, True, False])) == [2, 3]
+    assert run_lengths(np.array([False, True, False, True, True])) == [1, 2]  # one at the end
 
 
 def test_attempts_are_grouped_into_sessions_by_long_pauses():
