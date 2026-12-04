@@ -30,9 +30,22 @@ the scripted expert itself succeeds in 100%.
 - The learned policy copies the demonstrator's tempo: successful test episodes take a median
   16.4 s after human demos vs 3.2 s after expert demos (the demos themselves: median 12.1 s vs
   3.3 s).
-- Every failure is an episode that ran out of the 30 s limit. After 100 human demos, the most
-  common failure is "still holding the cube" (30% of the episodes), then "placed off target"
-  (15%) and "missed the grasp" (10%) (`results/expert_vs_human/outcomes_en.png`).
+- An episode ends only on success or at the 30 s time limit, so every failure is an episode
+  that ran out of time; what had gone wrong by then differs. After 100 human demos, the most
+  common failure is "still holding the cube" (89 of 300 episodes, 30%), then "placed off target"
+  (45, 15%) and "missed the grasp" (29, 10%) (`results/expert_vs_human/outcomes_en.png`).
+- The 30 s limit does not decide the comparison. With a 25 s limit, computed from the same
+  episodes (the policy does not see the limit, so the first 500 steps are the same), the MLP
+  after 100 human demos drops from 46% to 40% while the expert's stays at 100%: the gap grows
+  from 54 to 60 percentage points (95% CI 54-66). The slower human-trained networks lose 6-17
+  successes of 300 per condition, the expert-trained ones at most 1.
+- The networks do stop moving, in two ways (every test episode replayed,
+  `results/expert_vs_human/motion.md`). A failed episode often ends with the robot standing still
+  for its last 5 s or more, also after expert demos (e.g. 42% of the failures of the MLP after
+  25 expert demos), so this is not specific to the human. Pausing for longer than the human ever
+  did in a demonstration (1.1 s) and then moving on is specific to the human-trained networks: it
+  happens in 39% of the successful episodes of the MLP after 100 human demos (Transformer: 20%)
+  and in 1 of the 1,688 successful episodes after expert demos.
 
 ### How the human demonstrations differ (100 successful demos of each source)
 
@@ -160,6 +173,8 @@ python scripts/run_comparison.py
 # Analysis of the main experiment (seconds): confidence intervals, demonstration statistics,
 # charts in results/expert_vs_human/; side-by-side videos of the two MLPs in results/videos/
 python scripts/analyze_comparison.py --lang en
+# Do the networks stop moving? Replays every test episode once (about half an hour), then seconds
+python scripts/analyze_motion.py
 python scripts/make_comparison_videos.py --name expert_vs_human --left-checkpoint runs/expert_vs_human/mlp_expert_n100_seed0/last.pt --left-label "MLP, 100 expert demos" --checkpoint runs/expert_vs_human/mlp_human_n100_seed0/last.pt --label "MLP, 100 human demos" --still-dir results/expert_vs_human --seeds 100000 100001 100002 100003 100004
 
 # Live demo: the trained network solves new random scenes
