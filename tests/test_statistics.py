@@ -46,6 +46,17 @@ def test_success_per_scene_averages_the_networks():
     assert success_per_scene(rows, [3, 7]).tolist() == [1.0, 0.5]
 
 
+def test_success_per_scene_with_a_shorter_time_limit():
+    rows = [
+        {"seed": "3", "success": "True", "steps": "400"},
+        {"seed": "3", "success": "True", "steps": "550"},  # succeeded only after step 500
+        {"seed": "7", "success": "True", "steps": "500"},  # exactly at the limit still counts
+        {"seed": "7", "success": "False", "steps": "600"},
+    ]
+    assert success_per_scene(rows, [3, 7]).tolist() == [1.0, 0.5]
+    assert success_per_scene(rows, [3, 7], max_steps=500).tolist() == [0.5, 0.5]
+
+
 def test_success_per_scene_rejects_unequal_testing():
     rows = [{"seed": "3", "success": "True"}, {"seed": "3", "success": "True"},
             {"seed": "7", "success": "True"}]  # fmt: skip
