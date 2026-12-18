@@ -54,8 +54,10 @@ EXPERT_NAME = "scripted_expert"
 MODEL_NAMES = {"mlp": "MLP", "transformer": "Transformer"}
 FAILURES = ["missed_grasp", "still_holding", "not_placed"]
 DEMOS_COMPARED = 100  # the demonstrations of the networks with the most data
-# Stuck = standing still during the whole end of a failed episode, at least this long: much
-# longer than any pause in the demonstrations, a sixth of the 30 s limit.
+# Stuck = standing still during the whole end of an episode, at least this long: much longer
+# than any pause in the demonstrations, a sixth of the 30 s limit. Almost always a failed
+# episode, but not only: the threshold of standing still lets the robot creep (under 3 cm/s),
+# and the gripper is not part of the movement, so a network can still place the cube.
 STUCK_S = 5.0
 
 
@@ -204,8 +206,9 @@ def motion_markdown(rows: list[dict], demos: dict, long_s: float) -> str:
         "",
         f"*Long standstill* = longer than {long_s:.1f} s, the longest standstill in any human "
         "demonstration: the network did not copy it from its data. *Stuck at the end* = stood "
-        f"still during the whole last {STUCK_S:.0f} s or more of the episode (possible only in "
-        "a failed episode: a successful one ends when the cube is placed).",
+        f"still during the whole last {STUCK_S:.0f} s or more of the episode. Almost always a "
+        "failed episode, but a successful one can end so too: standing still includes creeping "
+        "under 3 cm/s, and opening the gripper is not a movement.",
         "",
         f"| Model | Demos from | Demos | episodes {MEASURES_HEAD}",
         "|---|---|---:|---|---:|---:|---:|---:|",
