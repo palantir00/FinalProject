@@ -27,6 +27,17 @@ Every condition: 3 networks (training seeds) x the same 100 test scenes (seeds 1
 | expert | -15 [-21, -8] * | -27 [-34, -20] * | -13 [-19, -8] * | +0 [-1, +0] |
 | human | +12 [+6, +18] * | +16 [+8, +23] * | +7 [-1, +16] | +14 [+6, +22] * |
 
+## More demonstrations of the same source (percentage points)
+
+The next number of demonstrations minus the previous one, e.g. `100 - 50` = the networks trained on 100 demos minus those trained on 50 (paired on the scenes, like the differences above).
+
+| Model | Demos from | 25 - 10 | 50 - 25 | 100 - 50 |
+|---|---|---|---|---|
+| mlp | expert | +51 [+44, +58] * | +19 [+13, +26] * | +0 [+0, +1] |
+| mlp | human | +10 [+4, +16] * | +24 [+17, +31] * | -1 [-8, +7] |
+| transformer | expert | +39 [+32, +46] * | +33 [+24, +42] * | +13 [+8, +19] * |
+| transformer | human | +13 [+5, +22] * | +16 [+8, +23] * | +6 [-2, +14] |
+
 ## A shorter time limit: 25 s instead of 30 s
 
 The main comparison keeps 30 s. The result for 25 s comes from the same episodes: a success counts if it came within 500 steps. This is exact: the policy does not see the time limit (it is not part of the observation), so the first steps of an episode are the same whatever the limit.

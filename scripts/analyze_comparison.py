@@ -16,8 +16,9 @@ Reads:
     data/expert_100_noise0.0.hdf5, data/human_demos.hdf5
     configs/env/pick_place.yaml                         the time limit of the test episodes
 Writes to results/expert_vs_human/:
-    stats.md   success rates with 95% confidence intervals, paired differences, the result
-               for a shorter time limit, how the episodes end
+    stats.md   success rates with 95% confidence intervals, paired differences (expert vs
+               human, Transformer vs MLP, more vs fewer demos), the result for a shorter
+               time limit, how the episodes end
     demos.md   how the human demonstrations were recorded; expert vs human demonstrations
     success_vs_demos, outcomes, durations, budget [_en].png
 """
@@ -277,6 +278,21 @@ def expert_minus_human_table(exp: Experiment, per_scene: dict) -> list[str]:
     return lines
 
 
+def more_demos_table(exp: Experiment, per_scene: dict) -> list[str]:
+    """Does the next number of demonstrations help? Paired, e.g. 100 demos minus 50 demos."""
+    pairs = list(zip(exp.demos[1:], exp.demos[:-1], strict=True))  # (more, fewer)
+    columns = ["Model", "Demos from"] + [f"{more} - {fewer}" for more, fewer in pairs]
+    lines = ["| " + " | ".join(columns) + " |", "|---" * len(columns) + "|"]
+    for model in MODELS:
+        for source in SOURCES:
+            cells = [
+                difference_ci(per_scene[(model, source, more)], per_scene[(model, source, fewer)])
+                for more, fewer in pairs
+            ]
+            lines.append(f"| {model} | {source} | " + " | ".join(cells) + " |")
+    return lines
+
+
 def stats_markdown(exp: Experiment) -> str:
     limit, short = f"{exp.limit_s:.0f} s", f"{SHORT_LIMIT_S} s"
     lines = [
@@ -311,6 +327,14 @@ def stats_markdown(exp: Experiment) -> str:
         ]
         lines.append(f"| {source} | " + " | ".join(cells) + " |")
     lines += [
+        "",
+        "## More demonstrations of the same source (percentage points)",
+        "",
+        "The next number of demonstrations minus the previous one, e.g. `100 - 50` = the "
+        "networks trained on 100 demos minus those trained on 50 (paired on the scenes, like "
+        "the differences above).",
+        "",
+        *more_demos_table(exp, exp.per_scene),
         "",
         f"## A shorter time limit: {short} instead of {limit}",
         "",
