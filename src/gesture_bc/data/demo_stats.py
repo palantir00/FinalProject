@@ -28,6 +28,25 @@ class DemoStats:
     action_change: float  # mean size of the change of the movement action between steps
 
 
+def standing_still(move: np.ndarray) -> np.ndarray:
+    """For every step (row of x, y, z movement actions): True if it counts as standing still."""
+    return np.linalg.norm(move, axis=1) < IDLE_ACTION
+
+
+def run_lengths(flags: np.ndarray) -> list[int]:
+    """Lengths of the runs of consecutive True values, in order: e.g. of every standstill."""
+    lengths, current = [], 0
+    for flag in flags:
+        if flag:
+            current += 1
+        elif current:
+            lengths.append(current)
+            current = 0
+    if current:
+        lengths.append(current)
+    return lengths
+
+
 def demo_stats(episode: Episode, control_hz: float) -> DemoStats:
     move = episode.actions[:, :3]
     closed = episode.actions[:, 3] > 0  # the environment closes the gripper for action > 0
@@ -35,7 +54,7 @@ def demo_stats(episode: Episode, control_hz: float) -> DemoStats:
     return DemoStats(
         duration_s=episode.num_steps / control_hz,
         path_length_m=float(np.linalg.norm(np.diff(tcp, axis=0), axis=1).sum()),
-        idle_fraction=float(np.mean(np.linalg.norm(move, axis=1) < IDLE_ACTION)),
+        idle_fraction=float(np.mean(standing_still(move))),
         gripper_switches=int(np.count_nonzero(closed[1:] != closed[:-1])),
         action_change=float(np.linalg.norm(np.diff(move, axis=0), axis=1).mean()),
     )

@@ -44,16 +44,26 @@ def bootstrap_mean_ci(
     return float(low), float(high)
 
 
-def success_per_scene(episodes: list[dict], scenes: list[int]) -> np.ndarray:
+def success_per_scene(
+    episodes: list[dict], scenes: list[int], max_steps: int | None = None
+) -> np.ndarray:
     """Success rate of every scene (in the order of ``scenes``), averaged over the networks.
 
     episodes: rows of episodes.csv of ONE condition, i.e. every network trained the same way;
     each row has "seed" (the test scene) and "success". Every scene must appear equally often,
     otherwise the conditions would not have been tested the same way.
+    max_steps: the result for a SHORTER time limit, from the same episodes: a success counts
+    only if it came within max_steps steps (rows then also need "steps"). This is exact: an
+    episode ends at the step of its success, and the policy does not see the time limit, so
+    the first max_steps steps of an episode are the same whatever the limit. (A longer limit
+    cannot be computed this way: a failed episode was stopped, what comes next is unknown.)
     """
     results: dict[int, list[float]] = {scene: [] for scene in scenes}
     for row in episodes:
-        results[int(row["seed"])].append(float(str(row["success"]) in ("True", "1", "1.0")))
+        success = str(row["success"]) in ("True", "1", "1.0")
+        if max_steps is not None:
+            success = success and int(row["steps"]) <= max_steps
+        results[int(row["seed"])].append(float(success))
     counts = {len(values) for values in results.values()}
     if len(counts) != 1 or 0 in counts:
         raise ValueError(f"scenes tested unequally often: {sorted(counts)}")
